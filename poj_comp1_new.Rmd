@@ -1,0 +1,571 @@
+---
+title: '\textbf{Buy Now, Pay Later: Profiling Consumer Default Risk}'
+author: '\textbf{Theertha T  MDS202638}'
+date: '\textbf{October 2, 2026}'
+output:
+  pdf_document: default
+fontsize: 11pt
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+## Abstract
+
+This project presents an analysis of consumer behavior in the "Buy Now,
+Pay Later" (BNPL) space, focusing on 10,000 online shoppers and the
+factors associated with their risk of defaulting on BNPL loans. By
+analyzing demographic, financial, and shopping-behavior variables, we
+aim to uncover the key drivers of default risk. These insights will help
+identify which shopper groups carry the highest default risk, guiding
+the design of a dashboard to explore this risk interactively.
+
+## Introduction
+
+The Buy Now, Pay Later (BNPL) industry (Klarna, Afterpay, Affirm) has
+grown rapidly by letting online shoppers split purchases into
+interest-free installments. While convenient, this convenience has
+raised concerns about consumers accumulating hidden debt and defaulting
+on repayments. Understanding which shopper profiles carry the highest
+default risk is important for lenders, platform designers, and consumers
+themselves.
+
+This project analyzes shopper-level BNPL data to identify which
+demographic, financial, and behavioral factors are most associated with
+default risk, and to build an interactive dashboard exploring these
+patterns. By looking at how income, credit score, loan counts, and
+shopping habits relate to Default_Risk, we aim to pinpoint which shopper
+groups carry the highest risk. The planned dashboard will enable
+exploration of:
+
+- **Demographics:** Age, Employment_Status
+
+- **Financial profile:** Income_USD, Credit_Score, Active loans,
+  Total_BNPL_Debt_USD,
+  Late_Payment_History and the derived
+  debt-to-income ratio
+
+- **Shopping behavior:** Shopping_Category_Most_Frequent,
+  Average_Transaction_Value_USD
+
+- **Risk comparisons:** % of shoppers labelled High risk across
+  employment, shopping category, and late-payment segments
+
+## Data Description
+
+The dataset contains 10,000 shopper records with 11 variables, described
+in the table below. Income_USD and Credit_Score each have about 3%
+missing values. These are left as missing during exploratory analysis
+and skipped in calculations. If imputation is needed later, the median
+will be used for Credit_Score (which is left-skewed) and the median
+within each Employment_Status group for Income_USD (which has two
+distinct peaks).
+
+\renewcommand{\arraystretch}{1.5}
+
+| Variable | Type | Description | Missing |
+|------------------------------|---------------|---------------------|---------|
+| Customer_ID | Identifier | Unique ID for each shopper | 0 |
+| Age | Numeric (integer) | Age of the shopper in years | 0 |
+| Employment_Status | Categorical | Type of employment (e.g., Employed, Freelancer) | 0 |
+| Income_USD | Numeric | Annual income in US dollars | 305 (3.05%) |
+| Credit_Score | Numeric | Creditworthiness score based on repayment history | 298 (2.98%) |
+| Total_BNPL_Active_Loans | Numeric (integer) | Number of BNPL loans currently active | 0 |
+| Total_BNPL_Debt_USD | Numeric (integer) | Total outstanding BNPL debt in US dollars | 0 |
+| Late_Payment_History | Categorical | Whether the shopper has a history of late payments | 0 |
+| Shopping_Category_Most_Frequent | Categorical | Most frequent shopping category (Fashion, Electronics, Home/Furniture, Travel, Groceries/Essentials) | 0 |
+| Average_Transaction_Value_USD | Numeric (integer) | Average value of an online purchase in US dollars | 0 |
+| Default_Risk | Categorical (target) | Risk of defaulting on BNPL loans: Low, Medium or High | 0 |
+
+\renewcommand{\arraystretch}{1}
+
+## Exploratory Data Analysis
+
+### Univariate: Distribution of Default Risk
+
+The bar chart below shows how many shoppers fall into each Default_Risk
+category. This establishes whether the classes are balanced or skewed,
+which matters for how we interpret later comparisons and for modeling
+choices in later components.
+
+```{r, echo = FALSE}
+#echo = False hides the code not the output
+#df <- read.csv(file = "bnpl_data.csv")
+
+#df$Default_Risk <- factor(df$Default_Risk, levels = c("Low", "Medium", "High"))
+# #actor(..., levels = c("Low", "Medium", "High")) turns the column into a factor with your chosen order, so anything that groups by it (barplots, boxplots) follows Low, Medium, High instead of alphabetical.
+# 
+# barplot(table(df$Default_Risk),
+#         main = "Distribution of Default Risk Categories",
+#         xlab = "Default Risk", ylab = "Number of Shoppers",
+#         col = "steelblue", border = "white")
+
+
+library(ggplot2)
+
+df <- read.csv(file = "bnpl_data.csv")
+df$Default_Risk <- factor(df$Default_Risk, levels = c("Low", "Medium", "High"))
+
+ggplot(df, aes(x = Default_Risk, fill = Default_Risk)) +
+  geom_bar(width = 0.6, alpha = 0.8) +
+  geom_text(stat = "count", aes(label = after_stat(count)), vjust = -0.5, size = 3.5, family = "serif") +
+  scale_fill_manual(values = c("Low" = "seagreen", "Medium" = "goldenrod", "High" = "firebrick")) +
+  labs(
+    title = "Distribution of Default Risk Categories", 
+    x = "Default Risk", 
+    y = "Number of Shoppers"
+  ) +
+  theme_minimal(base_size = 10, base_family = "serif") + 
+  theme(
+    legend.position = "none", 
+    plot.title = element_text(face = "plain", size = 11, hjust = 0.5, margin = margin(b = 10), family = "serif"),
+    axis.title.x = element_text(face = "plain", size = 10, margin = margin(t = 12), family = "serif"),
+    axis.title.y = element_text(face = "plain", size = 10, margin = margin(r = 1), family = "serif"),
+    axis.text = element_text(size = 10, family = "serif"),
+    panel.grid.major.x = element_blank()
+  ) +
+  scale_y_continuous(expand = expansion(mult = c(0, 0.15)))
+```
+
+Of the 10,000 shoppers, 8,801 (88.0%) are Low risk, 678 (6.8%) are
+Medium risk, and only 521 (5.2%) are High risk, a heavy class imbalance.
+
+This means overall accuracy will not be a meaningful metric for any
+later model, since always predicting "Low risk" would already reach 88%
+accuracy while missing every High-risk shopper. It also means groups
+should be compared by percentage of High-risk shoppers, not raw counts,
+since larger groups naturally contain more High-risk cases.
+
+The dashboard will report risk as a percentage within each selected
+group for this reason, and will include a dedicated view of the
+High-risk group alone, since it is too small to spot by eye in the full
+dataset.
+
+### Bivariate: Income by Default Risk
+
+The boxplot below compares annual income across the three Default_Risk
+categories. It helps show whether lower income is visibly associated
+with higher default risk, and how much overlap exists between groups.
+
+```{r, echo = FALSE, warning = FALSE, message = FALSE}
+# boxplot(Income_USD ~ Default_Risk, data = df,
+#         main = "Annual Income by Default Risk Category",
+#         xlab = "Default Risk", ylab = "Income (USD)",
+#         col = c("seagreen", "goldenrod", "firebrick"))
+
+library(ggplot2)
+
+ggplot(df, aes(x = Default_Risk, y = Income_USD, fill = Default_Risk)) +
+  geom_boxplot(alpha = 0.8, outlier.colour = "black", outlier.shape = 16, outlier.size = 1.5, width = 0.5) +
+  scale_fill_manual(values = c("Low" = "seagreen", "Medium" = "goldenrod", "High" = "firebrick")) +
+  labs(
+    title = "Annual Income by Default Risk Category",
+    x = "Default Risk",
+    y = "Income (USD)"
+  ) +
+  theme_minimal(base_size = 10, base_family = "serif") +
+  theme(
+    legend.position = "none",
+    plot.title = element_text(face = "plain", size = 11, hjust = 0.5, margin = margin(b = 10), family = "serif"),
+    axis.title.x = element_text(face = "plain", size = 10, margin = margin(t = 12), family = "serif"),
+    axis.title.y = element_text(face = "plain", size = 10, margin = margin(r = 12), family = "serif"),
+    axis.text = element_text(size = 10, family = "serif"),
+    panel.grid.major.x = element_blank(),
+    plot.margin = margin(t = 10, r = 10, b = 10, l = 10)
+  ) +
+  scale_y_continuous(labels = scales::dollar_format())
+```
+
+Income clearly separates Low-risk shoppers from Medium and High-risk
+shoppers: Low-risk shoppers have a much higher and more spread-out
+income, while Medium and High-risk shoppers cluster around a low median
+income. However, both risk categories also contain a number of
+high-income outliers, shoppers earning close to \$100,000 who are still
+labeled Medium or High risk. This suggests income alone does not fully
+determine risk; a high earner can still be flagged risky, likely because
+their debt is large relative to their income rather than their income
+being low in absolute terms. This supports examining debt-to-income
+ratio directly, rather than income alone, in later sections.
+
+### Bivariate: Debt-to-Income by Default Risk
+
+```{r, echo = FALSE, warning = FALSE, message = FALSE}
+library(ggplot2)
+
+df$Debt_to_Income <- df$Total_BNPL_Debt_USD / df$Income_USD
+
+ggplot(df, aes(x = Default_Risk, y = Debt_to_Income, fill = Default_Risk)) +
+  geom_boxplot(alpha = 0.8, outlier.colour = "black", outlier.shape = 16, outlier.size = 1.5, width = 0.5) +
+  scale_fill_manual(values = c("Low" = "seagreen", "Medium" = "goldenrod", "High" = "firebrick")) +
+  labs(
+    title = "Debt to Income Ratio by Default Risk Category",
+    x = "Default Risk",
+    y = "Debt to Income Ratio"
+  ) +
+  theme_minimal(base_size = 10, base_family = "serif") +
+  theme(
+    legend.position = "none",
+    plot.title = element_text(face = "plain", size = 11, hjust = 0.5, margin = margin(b = 10), family = "serif"),
+    axis.title.x = element_text(face = "plain", size = 10, margin = margin(t = 12), family = "serif"),
+    axis.title.y = element_text(face = "plain", size = 10, margin = margin(r = 12), family = "serif"),
+    axis.text = element_text(size = 10, family = "serif"),
+    panel.grid.major.x = element_blank(),
+    plot.margin = margin(t = 10, r = 10, b = 10, l = 10)
+  )
+
+```
+
+Debt-to-income ratio separates the risk categories far more clearly than
+income did. The median DTI rises from 0.0044 for Low risk, to 0.0294
+for Medium risk, to 0.0672 for High risk, and the High-risk group also
+contains a number of extreme outliers, some shoppers with a DTI above
+0.20. A small number of Low and Medium-risk outliers overlap with the
+lower end of the High-risk box, so the separation is strong but not
+absolute. This indicates that debt relative to income is a stronger
+indicator of default risk than income on its own.
+
+### Multivariate: Debt-to-Income vs Credit Score by Employment Status
+
+The scatterplot below combines three variables at once: Debt-to-Income
+ratio, Credit Score, and Default_Risk (color), split into panels by
+Employment_Status. This shows whether the relationship between credit
+score and debt burden differs depending on employment type, beyond what
+either bivariate view alone could reveal.
+
+```{r, echo = FALSE, warning = FALSE, message = FALSE}
+
+# emp_levels <- unique(df$Employment_Status)
+# risk_colors <- c(Low = "seagreen", Medium = "goldenrod", High = "firebrick")
+# 
+# par(mfrow = c(2, 2), mar = c(4, 4, 2, 1))
+# for (lvl in emp_levels) {
+#   sub <- df[df$Employment_Status == lvl, ]
+#   plot(sub$Credit_Score, sub$Debt_to_Income,
+#        col = risk_colors[sub$Default_Risk], pch = 16,
+#        main = lvl, xlab = "Credit Score", ylab = "Debt-to-Income")
+# }
+# par(mfrow = c(1, 1))
+library(ggplot2)
+library(patchwork)
+
+# Ensure DTI is calculated
+df$Debt_to_Income <- df$Total_BNPL_Debt_USD / df$Income_USD
+risk_colors <- c("Low" = "seagreen", "Medium" = "goldenrod", "High" = "firebrick")
+
+# Function to create a clean individual plot for any employment status
+make_emp_plot <- function(emp_name) {
+  sub_df <- df[df$Employment_Status == emp_name, ]
+  ggplot(sub_df, aes(x = Credit_Score, y = Debt_to_Income, color = Default_Risk)) +
+    geom_point(alpha = 0.7, size = 1.2) +
+    scale_color_manual(values = risk_colors, drop = FALSE) +
+    labs(
+      title = emp_name,
+      x = "Credit Score",
+      y = "Debt-to-Income"
+    ) +
+    theme_minimal(base_size = 10, base_family = "serif") +
+    theme(
+      plot.title = element_text(face = "plain", size = 10, hjust = 0.5, margin = margin(b = 6), family = "serif"),
+      axis.title.x = element_text(face = "plain", size = 9, margin = margin(t = 8), family = "serif"),
+      axis.title.y = element_text(face = "plain", size = 9, margin = margin(r = 6), family = "serif"),
+      axis.text = element_text(size = 8, family = "serif"),
+      panel.grid.major.x = element_blank(),
+      plot.margin = margin(t = 8, r = 8, b = 8, l = 8)
+    )
+}
+
+# Generate plots for each unique employment status level
+emp_levels <- unique(df$Employment_Status)
+p_list <- lapply(emp_levels, make_emp_plot)
+
+# Combine into a 2x2 grid using patchwork and collect the legends into one
+(p_list[[1]] + p_list[[2]]) / (p_list[[3]] + p_list[[4]]) +
+  plot_layout(guides = "collect") +
+  plot_annotation(
+    title = "Debt-to-Income vs. Credit Score by Employment Status",
+    theme = theme(
+      plot.title = element_text(face = "plain", size = 11, hjust = 0.5, family = "serif")
+    )
+  )
+```
+
+```{r,echo=FALSE}
+#table(df$Employment_Status, df$Default_Risk)
+# aggregate(Debt_to_Income ~ Employment_Status + Default_Risk, data = df, FUN = median)
+
+```
+
+The relationship between credit score and debt-to-income also differs by
+employment status.
+
+- **Jobs protect you**: among Employed shoppers, almost all points are
+  green (Low risk) and sit low on the debt-to-income axis. Only 0.22% of
+  Employed shoppers are High risk, by far the lowest of any employment
+  group.
+
+- **No job or being a student means higher risk**: Student and
+  Unemployed shoppers show far more red and yellow points. They also
+  stretch much higher up the vertical axis (higher Debt-to-Income).
+  14.58% of Students and 36.81% of Unemployed shoppers are High risk,
+  compared to 0.22% of Employed shoppers.
+
+- **Debt relative to income is the consistent warning sign, though its
+  scale differs by group**: in every employment panel, red (High-risk)
+  points sit higher on the debt-to-income axis than green points. The
+  typical (median) debt-to-income level among High-risk shoppers does
+  vary by employment status, from 0.056 for Employed to 0.082 for
+  Freelancers, so while elevated debt-to-income is a warning sign
+  everywhere, the specific level associated with High risk is not
+  identical across groups.
+
+**The core takeaway**: across all four employment panels, red
+(High-risk) points consistently sit higher on the debt-to-income axis
+than green (Low-risk) points. This is consistent with debt relative to
+income being a key driver of default risk across every employment group,
+though as the earlier percentages show, employment status still strongly
+affects how often a shopper reaches that risky debt-to-income level in
+the first place.
+
+### Category Specific Analysis
+
+This section examines the debt and income profile of shoppers in one
+specific shopping category, as a worked example before generalizing this
+view to every category in the dashboard's Category Deep-Dive tab. Here
+we focus on **Electronics**.
+
+```{r, echo = FALSE,warning = FALSE}
+# category_nm <- "Electronics"
+# 
+# sub <- df[df$Shopping_Category_Most_Frequent == category_nm, ]
+# sub$Debt_to_Income <- sub$Total_BNPL_Debt_USD / sub$Income_USD
+# 
+# pct_high_risk <- 100 * mean(sub$Default_Risk == "High", na.rm = TRUE)
+# 
+# print(c(Mean_Debt = mean(sub$Total_BNPL_Debt_USD, na.rm = TRUE),
+#         Mean_Income = mean(sub$Income_USD, na.rm = TRUE),
+#         Pct_High_Risk = pct_high_risk))
+# 
+# par(mfrow = c(1, 3), mar = c(4.5, 4.5, 3, 1))
+# 
+# hist(sub$Total_BNPL_Debt_USD,
+#      main = paste(category_nm, "- BNPL Debt"),
+#      xlab = "Total BNPL Debt (USD)", col = "steelblue", border = "white")
+# 
+# hist(sub$Income_USD,
+#      main = paste(category_nm, "- Income"),
+#      xlab = "Annual Income (USD)", col = "tomato", border = "white")
+# 
+# boxplot(Debt_to_Income ~ Default_Risk, data = sub,
+#         main = paste(category_nm, "- DTI by Risk"),
+#         xlab = "Default Risk", ylab = "Debt-to-Income Ratio",
+#         col = c("seagreen", "goldenrod", "firebrick"))
+# 
+# par(mfrow = c(1, 1))
+# Load necessary libraries
+
+library(ggplot2)
+library(patchwork)
+
+category_nm <- "Electronics"
+sub <- df[df$Shopping_Category_Most_Frequent == category_nm, ]
+
+p1 <- ggplot(sub, aes(x = Total_BNPL_Debt_USD)) +
+  geom_histogram(fill = "#2B4C6F", color = "white", bins = 30, alpha = 0.85) + 
+  labs(title = paste(category_nm, "- BNPL Debt"), x = "Total BNPL Debt (USD)", y = "Count") +
+  scale_x_continuous(labels = scales::dollar_format()) +
+  theme_minimal(base_size = 10, base_family = "serif") +
+  theme(
+    plot.title = element_text(face = "plain", size = 10, hjust = 0.5, margin = margin(b = 10), family = "serif"),
+    axis.title.x = element_text(face = "plain", size = 10, margin = margin(t = 12), family = "serif"),
+    axis.title.y = element_text(face = "plain", size = 10, margin = margin(r = 1), family = "serif"),
+    axis.text = element_text(size = 10, family = "serif"),
+    panel.grid.major.x = element_blank(),
+    plot.margin = margin(t = 10, r = 10, b = 10, l = 10)
+  )
+
+p2 <- ggplot(sub, aes(x = Income_USD)) +
+  geom_histogram(fill = "#2B4C6F", color = "white", bins = 30, alpha = 0.85) + 
+  labs(title = paste(category_nm, "- Income"), x = "Annual Income (USD)", y = "Count") +
+  scale_x_continuous(labels = scales::dollar_format()) +
+  theme_minimal(base_size = 10, base_family = "serif") +
+  theme(
+    plot.title = element_text(face = "plain", size = 11, hjust = 0.5, margin = margin(b = 10), family = "serif"),
+    axis.title.x = element_text(face = "plain", size = 10, margin = margin(t = 12), family = "serif"),
+    axis.title.y = element_text(face = "plain", size = 10, margin = margin(r = 1), family = "serif"),
+    axis.text = element_text(size = 10, family = "serif"),
+    panel.grid.major.x = element_blank(),
+    plot.margin = margin(t = 10, r = 10, b = 10, l = 10)
+  )
+
+p1 + p2
+
+# Calculate metrics for the tables
+summary_stats <- data.frame(
+  Metric = c("Mean Debt (USD)", "Mean Income (USD)", "% High Risk"),
+  Value = c(round(mean(sub$Total_BNPL_Debt_USD, na.rm = TRUE), 2),
+            round(mean(sub$Income_USD, na.rm = TRUE), 2),
+            round(100 * mean(sub$Default_Risk == "High", na.rm = TRUE), 2))
+)
+
+dti_by_risk <- aggregate(Debt_to_Income ~ Default_Risk, data = sub, FUN = median)
+dti_by_risk$Debt_to_Income <- round(dti_by_risk$Debt_to_Income, 4)
+
+# Rename columns to prevent LaTeX underscore crashes
+names(dti_by_risk) <- c("Risk Tier", "Median DTI")
+
+# Render tables cleanly
+knitr::kable(summary_stats, caption = "Electronics shopper summary")
+knitr::kable(dti_by_risk, caption = "Median debt-to-income ratio by risk")
+
+```
+
+For shoppers whose most frequent category is Electronics, the mean BNPL
+debt is \$348.37, the mean income is \$53,161.57, and 5.35% are High
+risk — nearly identical to the dataset-wide High risk rate of 5.21%.
+Median debt-to-income ratio also rises from 0.0044 (Low) to 0.0275
+(Medium) to 0.0685 (High) within this category, closely matching the
+dataset-wide pattern (0.004, 0.029, 0.067). This confirms that
+Electronics shoppers are not meaningfully different from the overall
+population, and that debt-to-income ratio remains the primary driver of
+risk within this category as well.
+
+### Multivariate & Comparative Analysis
+
+```{r, echo = FALSE,warning = FALSE, message = FALSE}
+library(ggplot2)
+library(dplyr)
+
+df$is_high_risk <- ifelse(df$Default_Risk == "High", 1, 0)
+
+heat_data <- aggregate(is_high_risk ~ Shopping_Category_Most_Frequent + Employment_Status, 
+                       data = df, FUN = function(x) mean(x, na.rm = TRUE) * 100)
+
+ggplot(heat_data, aes(x = Shopping_Category_Most_Frequent, y = Employment_Status, fill = is_high_risk)) +
+  geom_tile(color = "white", linewidth = 1) +
+  geom_text(aes(label = sprintf("%.1f%%", is_high_risk)), color = "black", size = 3.5, family = "serif") +
+  # Using a soft pale rose for low values instead of pure white
+  scale_fill_gradient(low = "#FADBD8", high = "firebrick", name = "% High Risk") +
+  labs(
+    title = "High Risk Concentration by Employment and Category",
+    x = "Shopping Category",
+    y = "Employment Status"
+  ) +
+  theme_minimal(base_size = 10, base_family = "serif") +
+  theme(
+    plot.title = element_text(face = "plain", size = 11, hjust = 0.5, margin = margin(b = 10), family = "serif"),
+    axis.title.x = element_text(face = "plain", size = 10, margin = margin(t = 12), family = "serif"),
+    axis.title.y = element_text(face = "plain", size = 10, margin = margin(r = 1), family = "serif"),
+    # Set angle = 90 for vertical labels
+    axis.text.x = element_text(angle = 90, hjust = 1, vjust = 0.5, face = "plain", size = 10, family = "serif"),
+    axis.text.y = element_text(face = "plain", size = 10, family = "serif"),
+    panel.grid = element_blank(),
+    plot.margin = margin(t = 10, r = 10, b = 10, l = 10)
+  )
+# df$is_high_risk <- ifelse(df$Default_Risk == "High", 1, 0)
+# 
+# aggregate(is_high_risk ~ Shopping_Category_Most_Frequent + Employment_Status, 
+#           data = df, FUN = function(x) c(pct = mean(x)*100, n = length(x)))
+```
+
+The heatmap shows that employment status is the dominant driver of
+high-risk labels: Unemployed shoppers reach 36% to 39% high risk across
+most categories, Students 13% to 17%, while Freelancers and Employed
+shoppers stay below 4% throughout. The one exception in both groups is
+Groceries/Essentials, which shows a noticeably lower percentage (24.1%
+for Unemployed, 9.1% for Students); however, this is also the smallest
+category by sample size (29 and 110 shoppers respectively), so this dip
+likely reflects limited data rather than a genuinely safer category.
+Shopping category otherwise shifts risk only modestly within each
+employment status. This suggests the dashboard should prioritize
+Employment_Status as the primary drill-down, with category as a
+secondary filter.
+
+## Future Plan about Analytics Dashboard
+
+Based on the patterns found in this analysis, we will develop an
+analytics dashboard using R Shiny with the following tabs. Since
+employment status was the strongest driver of high-risk labels in the
+heatmap, the Employment and Age Risk and Risk by Group tabs are central
+to the design.
+
+1.  **Executive Overview:** value boxes with icons showing total
+    shoppers, overall % High risk, and average debt-to-income ratio,
+    along with bar charts of the Default_Risk distribution and shopping
+    category share, and a correlation heatmap of the numeric variables
+    (Age, Income, Credit Score, Active Loans, Debt, Transaction Value,
+    and Debt-to-Income Ratio).
+
+2.  **Financial Risk Simulator:** sliders for Annual Income and Total
+    BNPL Debt, with a live debt-to-income calculation and a warning
+    indicator, alongside the income-by-risk boxplot for context.
+
+3.  **Employment and Age Risk:** a dropdown to select an
+    Employment_Status, showing the credit score vs debt-to-income
+    scatterplot filtered to that group, plus a boxplot of Age against
+    Default_Risk.
+
+4.  **Category Deep-Dive:** a dropdown to select a Shopping_Category,
+    showing its Default_Risk breakdown, average debt-to-income and %
+    High risk compared to the rest of the dataset, and histograms of
+    debt, income, and average transaction value for that category.
+
+5.  **Risk by Group:** a heatmap of % High risk across Employment_Status
+    and Shopping_Category combined, and a lollipop chart comparing %
+    High risk by Late_Payment_History.
+
+**Approach.** The dashboard will be built with shinydashboard, using a
+sidebar of tabs and dropdown selectors. Each tab will use reactive
+inputs, so changing a selection updates the plots and summary tables
+together. Risk will be measured consistently as the percentage of
+shoppers labelled "High" within a segment, so segments of different
+sizes can be compared fairly.
+
+## Extensions to This Work
+
+The dashboard is designed for exploration, but the same dataset supports
+further work. In a later phase,Default_Risk could be predicted from
+credit score, number of active loans and income using a classification
+model, and shoppers could be grouped into financial personas using their
+employment status and shopping habits.
+
+## Use of LLMs
+
+Large language models were used as an assistive tool during this project. They were used for:
+
+- clarifying concepts and discussing design options for the dashboard;
+- debugging and improving R / R Shiny code;
+- proofreading and improving the wording of this proposal.
+
+## Conclusion
+
+This report explored a synthetic dataset of 10,000 BNPL shoppers to
+understand which segments carry the highest default risk. The
+Default_Risk classes are heavily imbalanced: 8,801 shoppers (88.0%) are
+Low risk, 678 (6.8%) Medium and only 521 (5.2%) High, so groups must be
+compared by percentage of High-risk shoppers rather than raw counts.
+Income separates Low-risk shoppers from Medium and High-risk shoppers,
+but high earners still appear in the risky groups, and debt-to-income
+ratio separates the classes far more clearly: the median rises from
+0.0044 (Low) to 0.0294 (Medium) to 0.0672 (High).
+
+The clearest finding came from the multivariate analysis: employment
+status is the dominant driver of high-risk labels. Unemployed shoppers
+reach 36% to 39% high risk across most categories, and Students 13% to
+17%, while Freelancers and Employed shoppers stay below 4%. The lowest
+percentages in both groups occur for Groceries/Essentials, the smallest
+category by sample size, so this likely reflects limited data rather
+than a genuinely safer category. Shopping category otherwise shifts
+risk only modestly within each status. Returning to the
+aim stated in the Introduction, to identify which shopper groups carry
+the highest default risk, the data gave little evidence that shopping
+category is a strong factor: Electronics shoppers, for example, are
+5.35% High risk against 5.21% for the whole dataset. Whether employment
+status moderates the relationship between debt and risk is partly
+answered: High-risk shoppers have higher debt-to-income in every
+employment group, but the typical level differs by group (median 0.056
+for Employed to 0.082 for Freelancers). The question about younger
+shoppers was not examined here and is left to the dashboard.
+
+These patterns shape the dashboard design: Employment_Status will be the
+primary drill-down, with shopping category as a secondary filter.
